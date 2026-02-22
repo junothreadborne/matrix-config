@@ -1,0 +1,182 @@
+---
+########################################################################
+# BASE DOMAIN
+########################################################################
+# Your Matrix identity. User IDs will be @user:alwaysaround.online
+# This does NOT have to be where the server lives - it's just the
+# domain part of your Matrix ID.
+matrix_domain: alwaysaround.online
+
+# The public hostname where the Matrix server is accessible
+matrix_server_fqn_matrix: hearth.alwaysaround.online
+
+# The homeserver implementation. Synapse is the most mature and
+# full-featured. Alternatives: conduit, continuwuity, dendrite.
+matrix_homeserver_implementation: synapse
+
+########################################################################
+# REGISTRATION
+########################################################################
+# Enable self-registration but require an invite token
+# Generate tokens with: docker exec matrix-synapse /start.py generate-registration-token
+matrix_synapse_registration_enabled: true
+matrix_synapse_registration_requires_token: true
+
+# A master secret used to derive other secrets. Generated with pwgen.
+# Treat this like a root password - if it leaks, regenerate everything.
+matrix_homeserver_generic_secret_key: 'sHnNIuwjMPA9j4QYj4KJdJPvIn2rWNMLq75ay2PRZEryGjdHkOo3LcSd56ZM5Ju4'
+
+########################################################################
+# DATABASE
+########################################################################
+# Postgres superuser password. The playbook creates per-service
+# databases and users automatically using this account.
+postgres_connection_password: 'fGSmO8BXokmWLihueccKiaXJ4Qz15AWNsDgupgQ53eWi86hUR0JVg0nLyU3betRa'
+
+########################################################################
+# NETWORKING: CLOUDFLARE TUNNEL + TRAEFIK
+########################################################################
+# We're running behind a Cloudflare Tunnel, which terminates SSL for us.
+# The architecture is:
+#
+#   Internet → Cloudflare Edge (SSL) → cloudflared → Traefik (:81) → services
+#
+# Traefik still runs, but only handles internal routing to containers.
+# It does NOT need to face the internet or manage certificates.
+
+# Keep Traefik as the internal reverse proxy (routes to containers)
+matrix_playbook_reverse_proxy_type: playbook-managed-traefik
+
+# Public URLs should still use https:// (Cloudflare handles the cert)
+matrix_playbook_ssl_enabled: true
+
+# Disable Traefik's HTTPS listener and cert management entirely -
+# Cloudflare Tunnel handles SSL termination at the edge.
+traefik_config_entrypoint_web_secure_enabled: false
+
+# Bind Traefik's HTTP port to localhost only, on port 81.
+# cloudflared will forward traffic here. Not exposed to the internet.
+traefik_container_web_host_bind_port: '127.0.0.1:81'
+
+# Trust X-Forwarded-* headers from cloudflared.
+# Safe because Traefik is only listening on 127.0.0.1.
+traefik_config_entrypoint_web_forwardedHeaders_insecure: true
+
+# FEDERATION OVER PORT 443
+# Cloudflare Tunnel only proxies 443, not 8448. So we serve federation
+# on the same port as client traffic. The .well-known/matrix/server
+# response tells other servers to connect on 443 instead of 8448.
+matrix_synapse_http_listener_resource_names: ["client", "federation"]
+matrix_federation_public_port: 443
+matrix_synapse_federation_port_enabled: false
+matrix_synapse_tls_federation_listener_enabled: false
+
+########################################################################
+# IPv6
+########################################################################
+# Enable IPv6 in container networks. Your FiOS connection has IPv6,
+# and this is forward-compatible even if it didn't.
+devture_systemd_docker_base_ipv6_enabled: true
+
+########################################################################
+# TURN SERVER (coturn) - voice/video/screen sharing
+########################################################################
+# coturn needs your real public IP for WebRTC negotiation.
+# Since ansible_host is 127.0.0.1 (not your public IP), we must
+# tell coturn explicitly. Auto-detect from ifconfig.co:
+coturn_turn_external_ip_address: '71.120.179.43'
+
+# Synapse TURN URIs must use the unproxied hostname (turn.hearth.alwaysaround.online)
+# NOT the proxied hearth.alwaysaround.online which routes through Cloudflare.
+# Clients need direct UDP connectivity to coturn, bypassing the tunnel.
+matrix_synapse_turn_uris:
+  - "turns:turn.hearth.alwaysaround.online?transport=udp"
+  - "turns:turn.hearth.alwaysaround.online?transport=tcp"
+  - "turn:turn.hearth.alwaysaround.online?transport=udp"
+  - "turn:turn.hearth.alwaysaround.online?transport=tcp"
+
+matrix_synapse_admin_enabled: true
+
+########################################################################
+# MATRIX AUTHENTICATION SERVICE (MAS)
+########################################################################
+# MAS provides next-gen OAuth 2.0/OIDC-based auth (MSC3861).
+# Required for QR code login in Element X (MSC4108).
+# See: docs/configuring-playbook-matrix-authentication-service.md
+matrix_authentication_service_enabled: true
+
+# Generated with: openssl rand -hex 32
+matrix_authentication_service_config_secrets_encryption: '12f1159f816d979e7b620350e7dc34f98d742afaacedbd7cdec3ec1a62f99bb4'
+
+# Migration complete - MAS is fully active.
+
+# Upstream OAuth2: Authentik (migrated from Synapse OIDC)
+# synapse_idp_id must match the idp_id from the Synapse OIDC config below.
+# MAS redirect URI for Authentik (add to Authentik allowed redirect URIs):
+#   https://hearth.alwaysaround.online/auth/upstream/callback/01KJ0YDZ6VM96FX5CSD9Z75KTD
+matrix_authentication_service_config_upstream_oauth2_providers:
+  - id: 01KJ0YDZ6VM96FX5CSD9Z75KTD
+    synapse_idp_id: oidc-authentik
+    human_name: Authentik
+    issuer: "https://auth.alwaysaround.online/application/o/synapse/"
+    client_id: "vp8q4FU4Ffhqs6sKYwTCUVTj9rYM1qbhdgrwuYgF"
+    client_secret: "NJkenybIyH7h60EdipYs4cK3JOQQZE2vfbLhcMc8lZgmK7XBfF2Q9A7hNQlYyWIfOdoEhCQdd6sXnbHroawGmKYZ78XvM8CFZrY6nKEETPDYrIrr66ZbhtirukzSUmxj"
+    token_endpoint_auth_method: client_secret_basic
+    scope: "openid email profile"
+    claims_imports:
+      localpart:
+        action: force
+        template: !unsafe "{{ user.preferred_username }}"
+      displayname:
+        action: suggest
+        template: !unsafe "{{ user.name }}"
+      email:
+        action: suggest
+        template: !unsafe "{{ user.email }}"
+        set_email_verification: import
+
+########################################################################
+# COTURN TLS (port 5349)
+########################################################################
+# Cert issued by certbot (Cloudflare DNS challenge) for turn.hearth.alwaysaround.online
+# Renewal hook: /etc/letsencrypt/renewal-hooks/deploy/coturn.sh
+coturn_tls_enabled: true
+coturn_tls_cert_path: /certs/fullchain.pem
+coturn_tls_key_path: /certs/privkey.pem
+coturn_container_additional_volumes_custom:
+  - src: /matrix/coturn/certs
+    dst: /certs
+    options: ro
+
+########################################################################
+# BASE DOMAIN WELL-KNOWN
+########################################################################
+# Serve /.well-known/matrix/* from alwaysaround.online (the Matrix ID domain).
+# Required for auto-discovery and RTC foci (Element Call) to work correctly.
+# Needs a DNS record + Cloudflare Tunnel route for alwaysaround.online.
+matrix_static_files_container_labels_base_domain_enabled: true
+matrix_static_files_container_labels_base_domain_traefik_hostname: "alwaysaround.online"
+
+########################################################################
+# ELEMENT CALL / MATRIX RTC
+########################################################################
+# Enable the Matrix RTC stack (LiveKit Server + LiveKit JWT Service).
+# Element X embeds the Element Call frontend, so we don't need to host it.
+# This also updates .well-known/matrix/client with the rtc_foci config.
+matrix_rtc_enabled: true
+
+########################################################################
+# SSO / OIDC
+########################################################################
+# Synapse OIDC config removed - migrated to MAS upstream_oauth2_providers above.
+# Authentik OIDC is now handled by Matrix Authentication Service (MAS).
+
+matrix_synapse_container_labels_public_client_synapse_admin_api_enabled: true
+
+########################################################################
+# EMAIL (Resend SMTP relay)
+########################################################################
+exim_relay_relay_host_name: "smtp.resend.com"
+exim_relay_relay_host_port: 587
+exim_relay_relay_auth_username: "resend"
+exim_relay_relay_auth_password: "re_TYKDb1ZW_N96qjdrzevJBJH8YiHP5QtK1"
