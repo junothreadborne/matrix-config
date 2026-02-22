@@ -84,7 +84,7 @@ devture_systemd_docker_base_ipv6_enabled: true
 # coturn needs your real public IP for WebRTC negotiation.
 # Since ansible_host is 127.0.0.1 (not your public IP), we must
 # tell coturn explicitly. Auto-detect from ifconfig.co:
-coturn_turn_external_ip_address: '71.120.179.43'
+coturn_turn_external_ip_address: '71.120.136.84'
 
 # Synapse TURN URIs must use the unproxied hostname (turn.hearth.alwaysaround.online)
 # NOT the proxied hearth.alwaysaround.online which routes through Cloudflare.
